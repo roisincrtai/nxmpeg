@@ -1,0 +1,25 @@
+# nxplayer configuration.
+#
+# input: what each key does, as mplayer's input.conf does it.
+#   Keys: LEFT RIGHT UP DOWN SPACE ENTER ESC TAB BS DEL PGUP PGDWN HOME END,
+#         a single character (s, i, 1, ...), MOUSE_BTN0_DBL (double-click).
+#   Commands:
+#     seek <seconds>   jump forward (+) or back (-) by that many seconds
+#     pause            pause or resume
+#     sub_visibility   show or hide all captions
+#     osd_info         show or hide the stream information
+#     vo_fullscreen    enter or leave full screen
+#     quit             quit nxplayer
+
+input:
+  RIGHT: seek +10
+  LEFT: seek -10
+  UP: seek +60
+  DOWN: seek -60
+  SPACE: pause
+  p: pause
+  s: sub_visibility
+  i: osd_info
+  f: vo_fullscreen
+  MOUSE_BTN0_DBL: vo_fullscreen
+  q: quit

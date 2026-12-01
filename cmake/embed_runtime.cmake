@@ -1,0 +1,8 @@
+if(DEFINED ENV{TARGET_BUILD_DIR} AND DEFINED ENV{CONTENTS_FOLDER_PATH})
+    set(contents "$ENV{TARGET_BUILD_DIR}/$ENV{CONTENTS_FOLDER_PATH}")
+else()
+    set(contents "${CONTENTS}")
+endif()
+get_filename_component(name "${SOURCE}" NAME)
+file(MAKE_DIRECTORY "${contents}/${SUBDIR}")
+file(COPY_FILE "${SOURCE}" "${contents}/${SUBDIR}/${name}" ONLY_IF_DIFFERENT)

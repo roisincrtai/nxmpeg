@@ -1,0 +1,152 @@
+cmake_minimum_required(VERSION 3.25)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    project(nxmpeg VERSION 0.1.0 LANGUAGES CXX)
+    include(CTest)
+    option(NXMPEG_BUILD_NXPLAYER "Build the nxplayer macOS app" ${APPLE})
+    if(NXMPEG_BUILD_NXPLAYER)
+        enable_language(Swift)
+    endif()
+else()
+    set(NXMPEG_BUILD_NXPLAYER_DEFAULT OFF)
+    if(APPLE AND CMAKE_Swift_COMPILER)
+        set(NXMPEG_BUILD_NXPLAYER_DEFAULT ON)
+    endif()
+    option(NXMPEG_BUILD_NXPLAYER "Build the nxplayer macOS app" ${NXMPEG_BUILD_NXPLAYER_DEFAULT})
+endif()
+
+set(NXMPEG_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/nxmpeg" CACHE PATH "Where nxmpeg libraries are written")
+set(NXMPEG_PLUGIN_DIRECTORY "${NXMPEG_OUTPUT_DIRECTORY}/plugins" CACHE PATH "Where nxmpeg plugins are written")
+
+if(APPLE)
+    set(nxmpeg_library_rpath "@loader_path")
+    set(nxmpeg_plugin_rpath "@loader_path/..;@loader_path/../../Frameworks")
+else()
+    set(nxmpeg_library_rpath "$ORIGIN")
+    set(nxmpeg_plugin_rpath "$ORIGIN/..")
+endif()
+
+function(nxmpeg_library name)
+    cmake_parse_arguments(arg "" "" "SOURCES;DEPENDS" ${ARGN})
+    add_library(${name} SHARED ${arg_SOURCES})
+    target_include_directories(${name} PUBLIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    target_compile_features(${name} PUBLIC cxx_std_20)
+    if(arg_DEPENDS)
+        target_link_libraries(${name} PUBLIC ${arg_DEPENDS})
+    endif()
+    set_target_properties(${name} PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "$<1:${NXMPEG_OUTPUT_DIRECTORY}>"
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${NXMPEG_OUTPUT_DIRECTORY}>"
+        INSTALL_NAME_DIR "@rpath"
+        BUILD_WITH_INSTALL_NAME_DIR ON
+        BUILD_RPATH "${nxmpeg_library_rpath}"
+        VERSION ${PROJECT_VERSION}
+        SOVERSION 0
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
+    )
+endfunction()
+
+function(nxmpeg_plugin library name)
+    cmake_parse_arguments(arg "" "" "SOURCES" ${ARGN})
+    set(target "lib${library}_${name}")
+    add_library(${target} MODULE ${arg_SOURCES})
+    target_link_libraries(${target} PRIVATE ${library})
+    set_target_properties(${target} PROPERTIES
+        PREFIX "lib"
+        OUTPUT_NAME "${library}_${name}"
+        SUFFIX ".so"
+        LIBRARY_OUTPUT_DIRECTORY "$<1:${NXMPEG_PLUGIN_DIRECTORY}>"
+        BUILD_RPATH "${nxmpeg_plugin_rpath}"
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
+    )
+    set_property(GLOBAL APPEND PROPERTY NXMPEG_PLUGINS ${target})
+endfunction()
+
+nxmpeg_library(nxutil SOURCES
+    libnxutil/error.cpp libnxutil/utils.cpp libnxutil/log.cpp libnxutil/frame.cpp libnxutil/plugin.cpp
+    libnxutil/hwcontext.cpp libnxutil/hwcontext_videotoolbox.cpp)
+target_link_libraries(nxutil PRIVATE ${CMAKE_DL_LIBS})
+if(APPLE)
+    target_link_libraries(nxutil PUBLIC "-framework CoreFoundation" "-framework CoreVideo")
+endif()
+nxmpeg_library(nxcodec SOURCES
+    libnxcodec/codec_desc.cpp libnxcodec/allcodecs.cpp libnxcodec/packet.cpp libnxcodec/decode.cpp
+    libnxcodec/videotoolbox.cpp
+    DEPENDS nxutil)
+if(APPLE)
+    target_link_libraries(nxcodec PUBLIC "-framework CoreMedia" "-framework VideoToolbox")
+endif()
+nxmpeg_library(nxformat SOURCES
+    libnxformat/nxio.cpp libnxformat/allformats.cpp libnxformat/demux.cpp libnxformat/riff.cpp
+    DEPENDS nxcodec)
+nxmpeg_library(nxscale SOURCES libnxscale/scale.cpp DEPENDS nxutil)
+nxmpeg_library(nxresample SOURCES libnxresample/resample.cpp DEPENDS nxutil)
+nxmpeg_library(nxfilter SOURCES libnxfilter/graph.cpp libnxfilter/allfilters.cpp
+    DEPENDS nxutil nxscale nxresample)
+nxmpeg_library(nxdevice SOURCES libnxdevice/alldevices.cpp DEPENDS nxutil)
+
+nxmpeg_plugin(nxformat avi SOURCES formats/avi/avi.cpp)
+nxmpeg_plugin(nxformat wav SOURCES formats/wav/wav.cpp)
+nxmpeg_plugin(nxformat mid SOURCES formats/mid/mid.cpp)
+nxmpeg_plugin(nxformat srt SOURCES formats/srt/srt.cpp)
+nxmpeg_plugin(nxcodec msvideo1 SOURCES decoders/msvideo1/msvideo1.cpp)
+nxmpeg_plugin(nxcodec pcm SOURCES decoders/pcm/pcm.cpp)
+nxmpeg_plugin(nxcodec midi SOURCES decoders/midi/midi.cpp decoders/midi/dls.cpp)
+nxmpeg_plugin(nxcodec subrip SOURCES decoders/subrip/subrip.cpp)
+
+foreach(plugin IN ITEMS nxformat:mov nxcodec:h264 nxcodec:aac)
+    string(REPLACE ":" ";" parts "${plugin}")
+    list(GET parts 0 plugin_library)
+    list(GET parts 1 plugin_name)
+    if(plugin_library STREQUAL "nxformat")
+        set(plugin_dir formats/${plugin_name})
+    else()
+        set(plugin_dir decoders/${plugin_name})
+    endif()
+    file(GLOB plugin_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${plugin_dir}/*.cpp")
+    if(plugin_sources)
+        nxmpeg_plugin(${plugin_library} ${plugin_name} SOURCES ${plugin_sources})
+    endif()
+endforeach()
+
+get_property(nxmpeg_plugins GLOBAL PROPERTY NXMPEG_PLUGINS)
+add_custom_target(nxmpeg_plugins DEPENDS ${nxmpeg_plugins})
+
+set(NXMPEG_LIBRARIES nxutil nxcodec nxformat nxscale nxresample nxfilter nxdevice
+    CACHE INTERNAL "nxmpeg shared libraries")
+
+function(nxmpeg_embed_runtime target)
+    add_dependencies(${target} nxmpeg_plugins)
+    set(contents "$<TARGET_BUNDLE_CONTENT_DIR:${target}>")
+    set(embed "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cmake/embed_runtime.cmake")
+    set(commands)
+    foreach(library IN LISTS NXMPEG_LIBRARIES)
+        list(APPEND commands COMMAND "${CMAKE_COMMAND}" "-DCONTENTS=${contents}" -DSUBDIR=Frameworks
+             "-DSOURCE=$<TARGET_SONAME_FILE:${library}>" -P "${embed}")
+    endforeach()
+    get_property(plugin_targets GLOBAL PROPERTY NXMPEG_PLUGINS)
+    foreach(plugin IN LISTS plugin_targets)
+        list(APPEND commands COMMAND "${CMAKE_COMMAND}" "-DCONTENTS=${contents}" -DSUBDIR=PlugIns/nxmpeg
+             "-DSOURCE=$<TARGET_FILE:${plugin}>" -P "${embed}")
+    endforeach()
+    add_custom_command(TARGET ${target} POST_BUILD ${commands} VERBATIM)
+    if(APPLE)
+        set_property(TARGET ${target} APPEND PROPERTY BUILD_RPATH "@executable_path/../Frameworks")
+        set_target_properties(${target} PROPERTIES
+            XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "$(inherited) @executable_path/../Frameworks")
+    endif()
+endfunction()
+
+if(BUILD_TESTING)
+    add_executable(nxmpeg_tests tests/nxmpeg_tests.cpp)
+    target_link_libraries(nxmpeg_tests PRIVATE nxformat nxfilter nxdevice)
+    target_compile_definitions(nxmpeg_tests PRIVATE NXMPEG_PLUGIN_DIR="${NXMPEG_PLUGIN_DIRECTORY}")
+    set_target_properties(nxmpeg_tests PROPERTIES BUILD_RPATH "${NXMPEG_OUTPUT_DIRECTORY}"
+        XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO")
+    add_dependencies(nxmpeg_tests nxmpeg_plugins)
+    add_test(NAME nxmpeg.core COMMAND nxmpeg_tests)
+endif()
+
+if(NXMPEG_BUILD_NXPLAYER)
+    add_subdirectory(tools/nxplayer)
+endif()

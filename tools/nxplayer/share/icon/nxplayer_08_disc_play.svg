@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<clipPath id="frame"><rect x="100" y="100" width="824" height="824" rx="184"/></clipPath>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2b2d33"/><stop offset="1" stop-color="#141518"/></linearGradient><linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#c7d2fe"/><stop offset="0.25" stop-color="#f0abfc"/><stop offset="0.5" stop-color="#99f6e4"/><stop offset="0.75" stop-color="#fde68a"/><stop offset="1" stop-color="#c7d2fe"/></linearGradient>
+</defs>
+<g clip-path="url(#frame)">
+<rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+<circle cx="512" cy="512" r="330" fill="url(#sheen)"/>
+<circle cx="512" cy="512" r="330" fill="none" stroke="#ffffff" stroke-opacity="0.5" stroke-width="6"/>
+<circle cx="512" cy="512" r="250" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="3"/>
+<circle cx="512" cy="512" r="130" fill="#20222a"/>
+<path d="M480.0,462.8 Q480.0,452.0 489.5,457.2 L581.0,506.8 Q590.4,512.0 581.0,517.2 L489.5,566.8 Q480.0,572.0 480.0,561.2 Z" fill="#ffffff"/>
+
+</g>
+</svg>

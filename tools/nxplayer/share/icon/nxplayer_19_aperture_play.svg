@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<clipPath id="frame"><rect x="100" y="100" width="824" height="824" rx="184"/></clipPath>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#27272a"/><stop offset="1" stop-color="#0b0b0f"/></linearGradient>
+</defs>
+<g clip-path="url(#frame)">
+<rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+<circle cx="512" cy="512" r="330" fill="#0b0b0f"/><path d="M512,382 L647,222 A320,320 0 0 1 831,484 L625,447 Z" fill="#ef4444" stroke="#0b0b0f" stroke-width="8" stroke-linejoin="round"/><path d="M625,447 L831,484 A320,320 0 0 1 696,774 L625,577 Z" fill="#f97316" stroke="#0b0b0f" stroke-width="8" stroke-linejoin="round"/><path d="M625,577 L696,774 A320,320 0 0 1 377,802 L512,642 Z" fill="#eab308" stroke="#0b0b0f" stroke-width="8" stroke-linejoin="round"/><path d="M512,642 L377,802 A320,320 0 0 1 193,540 L399,577 Z" fill="#22c55e" stroke="#0b0b0f" stroke-width="8" stroke-linejoin="round"/><path d="M399,577 L193,540 A320,320 0 0 1 328,250 L399,447 Z" fill="#3b82f6" stroke="#0b0b0f" stroke-width="8" stroke-linejoin="round"/><path d="M399,447 L328,250 A320,320 0 0 1 647,222 L512,382 Z" fill="#a855f7" stroke="#0b0b0f" stroke-width="8" stroke-linejoin="round"/><circle cx="512" cy="512" r="112" fill="#0b0b0f"/><path d="M473.5,466.9 Q473.5,457.0 482.2,461.7 L566.0,507.3 Q574.7,512.0 566.0,516.7 L482.2,562.3 Q473.5,567.0 473.5,557.1 Z" fill="#ffffff"/>
+</g>
+</svg>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<defs>
+<clipPath id="frame"><rect x="100" y="100" width="824" height="824" rx="184"/></clipPath>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde047"/><stop offset="1" stop-color="#f59e0b"/></linearGradient><clipPath id="arm"><rect x="200" y="250" width="624" height="110" rx="20"/></clipPath>
+</defs>
+<g clip-path="url(#frame)">
+<rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+<g transform="rotate(-10 200 380)">
+<rect x="200" y="250" width="624" height="110" rx="20" fill="#18181b"/>
+<g clip-path="url(#arm)"><path d="M230,250 L300,250 L250,360 L180,360 Z" fill="#ffffff"/><path d="M340,250 L410,250 L360,360 L290,360 Z" fill="#ffffff"/><path d="M450,250 L520,250 L470,360 L400,360 Z" fill="#ffffff"/><path d="M560,250 L630,250 L580,360 L510,360 Z" fill="#ffffff"/><path d="M670,250 L740,250 L690,360 L620,360 Z" fill="#ffffff"/><path d="M780,250 L850,250 L800,360 L730,360 Z" fill="#ffffff"/></g>
+</g>
+<rect x="200" y="390" width="624" height="400" rx="30" fill="#18181b"/>
+<path d="M442.1,508.0 Q442.1,490.0 457.9,498.6 L610.3,581.4 Q626.1,590.0 610.3,598.6 L457.9,681.4 Q442.1,690.0 442.1,672.0 Z" fill="#fde047"/>
+<circle cx="230" cy="390" r="22" fill="#52525b"/>
+
+</g>
+</svg>
