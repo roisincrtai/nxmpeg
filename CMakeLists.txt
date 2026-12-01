@@ -29,7 +29,7 @@ endif()
 function(nxmpeg_library name)
     cmake_parse_arguments(arg "" "" "SOURCES;DEPENDS" ${ARGN})
     add_library(${name} SHARED ${arg_SOURCES})
-    target_include_directories(${name} PUBLIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
+    target_include_directories(${name} PUBLIC "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src")
     target_compile_features(${name} PUBLIC cxx_std_20)
     if(arg_DEPENDS)
         target_link_libraries(${name} PUBLIC ${arg_DEPENDS})
@@ -63,36 +63,36 @@ function(nxmpeg_plugin library name)
 endfunction()
 
 nxmpeg_library(nxutil SOURCES
-    libnxutil/error.cpp libnxutil/utils.cpp libnxutil/log.cpp libnxutil/frame.cpp libnxutil/plugin.cpp
-    libnxutil/hwcontext.cpp libnxutil/hwcontext_videotoolbox.cpp)
+    src/libnxutil/error.cpp src/libnxutil/utils.cpp src/libnxutil/log.cpp src/libnxutil/frame.cpp src/libnxutil/plugin.cpp
+    src/libnxutil/hwcontext.cpp src/libnxutil/hwcontext_videotoolbox.cpp)
 target_link_libraries(nxutil PRIVATE ${CMAKE_DL_LIBS})
 if(APPLE)
     target_link_libraries(nxutil PUBLIC "-framework CoreFoundation" "-framework CoreVideo")
 endif()
 nxmpeg_library(nxcodec SOURCES
-    libnxcodec/codec_desc.cpp libnxcodec/allcodecs.cpp libnxcodec/packet.cpp libnxcodec/decode.cpp
-    libnxcodec/videotoolbox.cpp
+    src/libnxcodec/codec_desc.cpp src/libnxcodec/allcodecs.cpp src/libnxcodec/packet.cpp src/libnxcodec/decode.cpp
+    src/libnxcodec/videotoolbox.cpp
     DEPENDS nxutil)
 if(APPLE)
     target_link_libraries(nxcodec PUBLIC "-framework CoreMedia" "-framework VideoToolbox")
 endif()
 nxmpeg_library(nxformat SOURCES
-    libnxformat/nxio.cpp libnxformat/allformats.cpp libnxformat/demux.cpp libnxformat/riff.cpp
+    src/libnxformat/nxio.cpp src/libnxformat/allformats.cpp src/libnxformat/demux.cpp src/libnxformat/riff.cpp
     DEPENDS nxcodec)
-nxmpeg_library(nxscale SOURCES libnxscale/scale.cpp DEPENDS nxutil)
-nxmpeg_library(nxresample SOURCES libnxresample/resample.cpp DEPENDS nxutil)
-nxmpeg_library(nxfilter SOURCES libnxfilter/graph.cpp libnxfilter/allfilters.cpp
+nxmpeg_library(nxscale SOURCES src/libnxscale/scale.cpp DEPENDS nxutil)
+nxmpeg_library(nxresample SOURCES src/libnxresample/resample.cpp DEPENDS nxutil)
+nxmpeg_library(nxfilter SOURCES src/libnxfilter/graph.cpp src/libnxfilter/allfilters.cpp
     DEPENDS nxutil nxscale nxresample)
-nxmpeg_library(nxdevice SOURCES libnxdevice/alldevices.cpp DEPENDS nxutil)
+nxmpeg_library(nxdevice SOURCES src/libnxdevice/alldevices.cpp DEPENDS nxutil)
 
-nxmpeg_plugin(nxformat avi SOURCES formats/avi/avi.cpp)
-nxmpeg_plugin(nxformat wav SOURCES formats/wav/wav.cpp)
-nxmpeg_plugin(nxformat mid SOURCES formats/mid/mid.cpp)
-nxmpeg_plugin(nxformat srt SOURCES formats/srt/srt.cpp)
-nxmpeg_plugin(nxcodec msvideo1 SOURCES decoders/msvideo1/msvideo1.cpp)
-nxmpeg_plugin(nxcodec pcm SOURCES decoders/pcm/pcm.cpp)
-nxmpeg_plugin(nxcodec midi SOURCES decoders/midi/midi.cpp decoders/midi/dls.cpp)
-nxmpeg_plugin(nxcodec subrip SOURCES decoders/subrip/subrip.cpp)
+nxmpeg_plugin(nxformat avi SOURCES src/formats/avi/avi.cpp)
+nxmpeg_plugin(nxformat wav SOURCES src/formats/wav/wav.cpp)
+nxmpeg_plugin(nxformat mid SOURCES src/formats/mid/mid.cpp)
+nxmpeg_plugin(nxformat srt SOURCES src/formats/srt/srt.cpp)
+nxmpeg_plugin(nxcodec msvideo1 SOURCES src/decoders/msvideo1/msvideo1.cpp)
+nxmpeg_plugin(nxcodec pcm SOURCES src/decoders/pcm/pcm.cpp)
+nxmpeg_plugin(nxcodec midi SOURCES src/decoders/midi/midi.cpp src/decoders/midi/dls.cpp)
+nxmpeg_plugin(nxcodec subrip SOURCES src/decoders/subrip/subrip.cpp)
 
 foreach(plugin IN ITEMS nxformat:mov nxcodec:h264 nxcodec:aac)
     string(REPLACE ":" ";" parts "${plugin}")
@@ -103,7 +103,7 @@ foreach(plugin IN ITEMS nxformat:mov nxcodec:h264 nxcodec:aac)
     else()
         set(plugin_dir decoders/${plugin_name})
     endif()
-    file(GLOB plugin_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/${plugin_dir}/*.cpp")
+    file(GLOB plugin_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/${plugin_dir}/*.cpp")
     if(plugin_sources)
         nxmpeg_plugin(${plugin_library} ${plugin_name} SOURCES ${plugin_sources})
     endif()
@@ -118,7 +118,7 @@ set(NXMPEG_LIBRARIES nxutil nxcodec nxformat nxscale nxresample nxfilter nxdevic
 function(nxmpeg_embed_runtime target)
     add_dependencies(${target} nxmpeg_plugins)
     set(contents "$<TARGET_BUNDLE_CONTENT_DIR:${target}>")
-    set(embed "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/cmake/embed_runtime.cmake")
+    set(embed "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/src/cmake/embed_runtime.cmake")
     set(commands)
     foreach(library IN LISTS NXMPEG_LIBRARIES)
         list(APPEND commands COMMAND "${CMAKE_COMMAND}" "-DCONTENTS=${contents}" -DSUBDIR=Frameworks
@@ -138,7 +138,7 @@ function(nxmpeg_embed_runtime target)
 endfunction()
 
 if(BUILD_TESTING)
-    add_executable(nxmpeg_tests tests/nxmpeg_tests.cpp)
+    add_executable(nxmpeg_tests src/tests/nxmpeg_tests.cpp)
     target_link_libraries(nxmpeg_tests PRIVATE nxformat nxfilter nxdevice)
     target_compile_definitions(nxmpeg_tests PRIVATE NXMPEG_PLUGIN_DIR="${NXMPEG_PLUGIN_DIRECTORY}")
     set_target_properties(nxmpeg_tests PROPERTIES BUILD_RPATH "${NXMPEG_OUTPUT_DIRECTORY}"
@@ -148,5 +148,5 @@ if(BUILD_TESTING)
 endif()
 
 if(NXMPEG_BUILD_NXPLAYER)
-    add_subdirectory(tools/nxplayer)
+    add_subdirectory(src/tools/nxplayer)
 endif()
