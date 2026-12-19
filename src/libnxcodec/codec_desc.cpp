@@ -9,6 +9,7 @@ namespace {
 constexpr CodecDescriptor kDescriptors[] = {
     {CodecID::MSVIDEO1, MediaType::VIDEO, "msvideo1", "Microsoft Video 1 (CRAM)", CODEC_PROP_LOSSY},
     {CodecID::H264, MediaType::VIDEO, "h264", "H.264 Advanced Video Coding", CODEC_PROP_LOSSY},
+    {CodecID::BINKVIDEO, MediaType::VIDEO, "binkvideo", "Bink video", CODEC_PROP_LOSSY},
     {CodecID::PCM_U8, MediaType::AUDIO, "pcm_u8", "uncompressed PCM, 8-bit unsigned", CODEC_PROP_LOSSLESS},
     {CodecID::PCM_S8, MediaType::AUDIO, "pcm_s8", "uncompressed PCM, 8-bit signed", CODEC_PROP_LOSSLESS},
     {CodecID::PCM_S16LE, MediaType::AUDIO, "pcm_s16le", "uncompressed PCM, 16-bit signed, little-endian", CODEC_PROP_LOSSLESS},
@@ -21,6 +22,8 @@ constexpr CodecDescriptor kDescriptors[] = {
     {CodecID::PCM_MULAW, MediaType::AUDIO, "pcm_mulaw", "G.711 mu-law", CODEC_PROP_LOSSY},
     {CodecID::AAC, MediaType::AUDIO, "aac", "MPEG-4 Advanced Audio Coding", CODEC_PROP_LOSSY},
     {CodecID::MIDI, MediaType::AUDIO, "midi", "Standard MIDI file", 0},
+    {CodecID::BINKAUDIO_RDFT, MediaType::AUDIO, "binkaudio_rdft", "Bink Audio (RDFT)", CODEC_PROP_LOSSY},
+    {CodecID::BINKAUDIO_DCT, MediaType::AUDIO, "binkaudio_dct", "Bink Audio (DCT)", CODEC_PROP_LOSSY},
     {CodecID::TEXT, MediaType::SUBTITLE, "text", "plain UTF-8 subtitles", CODEC_PROP_TEXT_SUB},
     {CodecID::MOV_TEXT, MediaType::SUBTITLE, "mov_text", "3GPP timed text subtitles", CODEC_PROP_TEXT_SUB},
     {CodecID::SUBRIP, MediaType::SUBTITLE, "subrip", "SubRip (.srt) subtitles", CODEC_PROP_TEXT_SUB},

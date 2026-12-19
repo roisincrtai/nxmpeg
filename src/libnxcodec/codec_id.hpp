@@ -52,6 +52,7 @@ enum class CodecID {
     HEVC,
     AV1,
     VVC,
+    BINKVIDEO,
 
     FIRST_AUDIO = 0x10000,
     PCM_S16LE = 0x10000,
@@ -89,6 +90,8 @@ enum class CodecID {
     TRUEHD,
     OPUS,
     MIDI,
+    BINKAUDIO_RDFT,
+    BINKAUDIO_DCT,
 
     FIRST_SUBTITLE = 0x17000,
     DVD_SUBTITLE = 0x17000,

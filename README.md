@@ -30,8 +30,8 @@ src/
   libnxdevice/        device registry and null outputs
   libnxscale/         pixel format conversion and scaling
   libnxresample/      audio resampling and conversion
-  formats/            container demuxer plugins (avi, mov, wav, mid, srt)
-  decoders/           decoder plugins (h264, aac, msvideo1, pcm, midi, subrip)
+  formats/            container demuxer plugins (avi, bink, mov, wav, mid, srt)
+  decoders/           decoder plugins (h264, aac, binkvideo, binkaudio, msvideo1, pcm, midi, subrip)
   cmake/              helper script used by nxmpeg_embed_runtime()
   tools/nxplayer/     macOS player application
   tests/              test executable
@@ -47,6 +47,7 @@ All formats and codecs are plugins. A demuxer or decoder is available only after
 |--------|--------|------------|
 | `mov`  | QuickTime / ISO base media | `mov`, `mp4`, `m4a`, `m4v`, `m4b`, `3gp`, `3g2`, `mj2`, `f4v`, `ism`, `ismv`, `isma`, `psp`, `avif`, `heic`, `heif` |
 | `avi`  | AVI (Audio Video Interleaved) | `avi` |
+| `bink` | Bink, revisions f to i | `bik` |
 | `wav`  | WAV / WAVE | `wav` |
 | `mid`  | Standard MIDI File | `mid`, `midi`, `smf` |
 | `srt`  | SubRip subtitles | `srt` |
@@ -59,6 +60,8 @@ The demuxers map many more codec tags than there are decoders, so a file can ope
 |------------|--------|-------|
 | `h264`     | `h264` | VideoToolbox hardware decoding when available; software decoder for 8-bit 4:2:0 progressive streams (CAVLC and CABAC, I/P/B slices). MBAFF, SP/SI slices, multiple slice groups, high bit depth and non-4:2:0 chroma are not supported in software. |
 | `aac`      | `aac`  | AAC-LC, from MP4 AudioSpecificConfig or ADTS, up to 8 channels, planar float output |
+| `binkvideo` | `binkvideo` | Bink video, revision i, YUV 4:2:0 output. An alpha plane is skipped. |
+| `binkaudio` | `binkaudio_rdft`, `binkaudio_dct` | Bink Audio, mono and stereo, planar float output |
 | `msvideo1` | `msvideo1` | Microsoft Video 1 (CRAM) |
 | `pcm`      | `pcm_u8`, `pcm_s8`, `pcm_s16le`, `pcm_s16be`, `pcm_s24le`, `pcm_s32le`, `pcm_f32le`, `pcm_f64le`, `pcm_alaw`, `pcm_mulaw` | Uncompressed PCM and G.711 |
 | `midi`     | `midi` | MIDI synthesizer: DLS wavetable (the `sound_bank` option selects the bank; defaults to the macOS system GS bank) with FM synthesis fallback |
@@ -214,4 +217,10 @@ The app bundle is self-contained: `nxmpeg_embed_runtime(nxplayer)` places the li
 ```sh
 ctest --test-dir build
 ./build/nxmpeg_tests sample.mp4 sample.avi
+```
+
+`src/tests/bink_tests.cpp` (`nxmpeg.bink`) builds a small Bink movie in memory and checks every block type, both sound transforms, seeking and damaged input. `src/tests/bink_files_tests.cpp` (`nxmpeg.bink_files`) decodes every `.bik` movie of a folder from start to end; without a folder it returns 77 and CTest reports it as skipped:
+
+```sh
+./build/nxmpeg_bink_files_tests /path/to/movies
 ```
