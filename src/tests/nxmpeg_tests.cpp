@@ -2,6 +2,7 @@
 #include "libnxfilter/nxfilter.hpp"
 #include "libnxformat/nxformat.hpp"
 #include "libnxresample/nxresample.hpp"
+#include "libnxutil/dict.hpp"
 #include "libnxutil/error.hpp"
 #include "libnxutil/plugin.hpp"
 
@@ -9,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -161,6 +163,100 @@ void test_midi() {
     check(total > 44100 / 2 && total < 44100 * 4, "midi length is plausible");
 }
 
+std::vector<std::uint8_t> midi_song() {
+    std::vector<std::uint8_t> b = {'M', 'T', 'h', 'd', 0, 0, 0, 6, 0, 0, 0, 1, 0, 96};
+    const std::vector<std::uint8_t> track = {
+        0x00, 0xc0, 0x00, 0x00, 0xc1, 0x30, 0x00, 0xc2, 0x49, 0x00, 0xb0, 0x0a, 0x14, 0x00, 0xb1, 0x0a, 0x64, 0x00,
+        0xb2, 0x0a, 0x40, 0x00, 0xb1, 0x07, 0x5a, 0x00, 0xb0, 0x0b, 0x6e, 0x00, 0x90, 0x3c, 0x64, 0x00, 0x90, 0x40,
+        0x5a, 0x00, 0x99, 0x24, 0x6e, 0x0c, 0x89, 0x24, 0x00, 0x0c, 0x99, 0x2a, 0x6e, 0x0c, 0x89, 0x2a, 0x00, 0x0c,
+        0x91, 0x30, 0x50, 0x00, 0x99, 0x26, 0x6e, 0x0c, 0x89, 0x26, 0x00, 0x0c, 0x99, 0x2a, 0x6e, 0x0c, 0x89, 0x2a,
+        0x00, 0x0c, 0x80, 0x3c, 0x00, 0x00, 0x90, 0x43, 0x6e, 0x00, 0x99, 0x24, 0x6e, 0x0c, 0x89, 0x24, 0x00, 0x0c,
+        0xe1, 0x00, 0x50, 0x00, 0x99, 0x24, 0x6e, 0x0c, 0x89, 0x24, 0x00, 0x0c, 0xb0, 0x40, 0x7f, 0x00, 0x99, 0x26,
+        0x6e, 0x0c, 0x89, 0x26, 0x00, 0x0c, 0x80, 0x40, 0x00, 0x00, 0x99, 0x2e, 0x6e, 0x0c, 0x89, 0x2e, 0x00, 0x0c,
+        0x80, 0x43, 0x00, 0x00, 0x92, 0x48, 0x64, 0x08, 0xb0, 0x40, 0x00, 0x28, 0xb2, 0x01, 0x5a, 0x30, 0x82, 0x48,
+        0x00, 0x0c, 0xe1, 0x00, 0x40, 0x1e, 0x81, 0x30, 0x00, 0x06, 0x90, 0x37, 0x46, 0x00, 0x90, 0x3b, 0x46, 0x00,
+        0x90, 0x3e, 0x46, 0x60, 0x80, 0x37, 0x00, 0x00, 0x80, 0x3b, 0x00, 0x00, 0x80, 0x3e, 0x00, 0x00, 0xff, 0x2f,
+        0x00};
+    b.insert(b.end(), {'M', 'T', 'r', 'k', 0, 0, 0, static_cast<std::uint8_t>(track.size())});
+    b.insert(b.end(), track.begin(), track.end());
+    return b;
+}
+
+const std::vector<double> kSongTones = {
+    0.052468, 0.045889, 0.043720, 0.038014, 0.032449, 0.041000, 0.034832, 0.035167, 0.032179, 0.028476, 0.057578,
+    0.053808, 0.050714, 0.057383, 0.055320, 0.048447, 0.041554, 0.039396, 0.038895, 0.033611, 0.036173, 0.044629,
+    0.040656, 0.039489, 0.038835, 0.038316, 0.037930, 0.037826, 0.037755, 0.037056, 0.026864, 0.019138, 0.017971,
+    0.018484, 0.016615, 0.023017, 0.020220, 0.017601, 0.016316, 0.013526, 0.013375, 0.011459, 0.010912, 0.010090,
+    0.009608, 0.006598, 0.003767, 0.001918, 0.000930, 0.000573, 0.000313, 0.000210, 0.000155, 0.000126, 0.000104,
+    0.000090, 0.000076, 0.000067, 0.000055, 0.000049, 0.000042, 0.000037, 0.000031, 0.000027, 0.000023, 0.000020,
+    0.000017, 0.000015, 0.000013, 0.000011, 0.000009, 0.000008, 0.000007, 0.000006, 0.000006, 0.000006, 0.000005};
+const std::vector<double> kSongBank = {
+    0.166696, 0.100532, 0.045895, 0.035587, 0.030085, 0.134291, 0.053668, 0.046103, 0.041338, 0.036928, 0.172079,
+    0.101605, 0.118745, 0.153837, 0.048909, 0.132116, 0.045485, 0.054206, 0.065665, 0.056037, 0.066020, 0.088085,
+    0.092763, 0.092735, 0.093550, 0.091563, 0.093993, 0.092275, 0.093654, 0.090969, 0.044708, 0.032692, 0.025786,
+    0.026849, 0.025577, 0.030819, 0.029354, 0.024229, 0.024169, 0.020916, 0.018902, 0.016753, 0.015658, 0.013434,
+    0.013258, 0.009887, 0.005979, 0.004033, 0.002852, 0.002214, 0.001890, 0.001717, 0.001499, 0.001216, 0.001199,
+    0.001075, 0.001092, 0.001068, 0.001072, 0.000929, 0.000789, 0.000756, 0.000663, 0.000583, 0.000566, 0.000431,
+    0.000363, 0.000362, 0.000322, 0.000284, 0.000297, 0.000263, 0.000222, 0.000242, 0.000229, 0.000195, 0.000197,
+    0.000178, 0.000157, 0.000142, 0.000130, 0.000097, 0.000097, 0.000079, 0.000068};
+
+void check_song(const char *bank, const std::vector<double> &expected, const std::string &what) {
+    auto fmt = open_memory(midi_song(), "song.mid");
+    if (!fmt) {
+        return;
+    }
+    const nx::Stream &st = *fmt->streams[0];
+    auto ctx = nx::CodecContext::alloc_context3(nx::find_decoder(st.codecpar.codec_id));
+    nx::parameters_to_context(*ctx, st.codecpar);
+    nx::Dictionary options;
+    if (bank != nullptr) {
+        options.set("sound_bank", bank);
+    }
+    if (ctx->open2(&options) < 0) {
+        check(false, what + ": the decoder opens");
+        return;
+    }
+    nx::Packet pkt;
+    fmt->read_frame(pkt);
+    ctx->send_packet(&pkt);
+    ctx->send_packet(nullptr);
+    nx::Frame frame;
+    std::vector<double> blocks;
+    double sum = 0.0;
+    int in_block = 0;
+    while (ctx->receive_frame(frame) >= 0) {
+        const auto *p = reinterpret_cast<const float *>(frame.data[0].data());
+        for (int i = 0; i < frame.nb_samples; ++i) {
+            sum += static_cast<double>(p[i * 2]) * p[i * 2] + static_cast<double>(p[i * 2 + 1]) * p[i * 2 + 1];
+            if (++in_block == 2205) {
+                blocks.push_back(std::sqrt(sum / 4410.0));
+                sum = 0.0;
+                in_block = 0;
+            }
+        }
+    }
+    check(blocks.size() == expected.size(), what + ": " + std::to_string(blocks.size()) + " blocks of 50 ms, expected " +
+                                                std::to_string(expected.size()));
+    int off = 0;
+    for (std::size_t i = 0; i < std::min(blocks.size(), expected.size()); ++i) {
+        if (std::fabs(blocks[i] - expected[i]) > 2e-6 + expected[i] * 1e-4) {
+            if (++off <= 3) {
+                std::fprintf(stderr, "%s: block %zu is %.6f, expected %.6f\n", what.c_str(), i, blocks[i], expected[i]);
+            }
+        }
+    }
+    check(off == 0, what + ": the song sounds as before");
+}
+
+void test_midi_song() {
+    check_song("", kSongTones, "midi song with the built-in tones");
+    const char *bank = "/System/Library/Components/CoreAudio.component/Contents/Resources/gs_instruments.dls";
+    if (std::FILE *file = std::fopen(bank, "rb")) {
+        std::fclose(file);
+        check_song(bank, kSongBank, "midi song with the macOS sound bank");
+    }
+}
+
 void test_msvideo1_and_filters() {
     nx::CodecParameters par;
     par.codec_type = nx::MediaType::VIDEO;
@@ -271,6 +367,7 @@ int main(int argc, char **argv) {
     test_wav();
     test_srt();
     test_midi();
+    test_midi_song();
     test_msvideo1_and_filters();
     for (int i = 1; i < argc; ++i) {
         decode_file(argv[i]);

@@ -62,6 +62,19 @@ constexpr std::array<Patch, 16> PATCHES = {{
 
 enum class Stage { Off, Attack, Decay, Sustain, Release };
 
+struct PanGains {
+    double pan = -1.0;
+    double left = 0.0;
+    double right = 0.0;
+    void set(double wanted) {
+        if (wanted == pan) return;
+        pan = wanted;
+        const double angle = wanted * TWO_PI / 4.0;
+        left = std::cos(angle);
+        right = std::sin(angle);
+    }
+};
+
 struct Channel {
     int program = 0;
     int bank_msb = 0;
@@ -93,6 +106,10 @@ struct Voice {
     std::uint64_t age = 0;
     double hp_state = 0.0;
     double last_noise = 0.0;
+    PanGains pan;
+    double freq_note = -1.0;
+    double freq_bend = 0.0;
+    double freq = 0.0;
 };
 
 enum class EnvelopeStage { Delay, Attack, Hold, Decay, Sustain, Release, Off };
@@ -126,6 +143,7 @@ struct SampleVoice {
     double lfo_phase = 0.0;
     double lfo_time = 0.0;
     double control_gain = 0.0;
+    PanGains pan_gains;
     EnvelopeState volume;
     EnvelopeState pitch;
 };
@@ -140,7 +158,7 @@ public:
         const float output = buffer_[index_];
         store_ = output * (1.0f - damping) + store_ * damping;
         buffer_[index_] = input + store_ * feedback_;
-        index_ = (index_ + 1) % buffer_.size();
+        if (++index_ == buffer_.size()) index_ = 0;
         return output;
     }
 
@@ -158,7 +176,7 @@ public:
         const float delayed = buffer_[index_];
         const float output = delayed - input;
         buffer_[index_] = input + delayed * 0.5f;
-        index_ = (index_ + 1) % buffer_.size();
+        if (++index_ == buffer_.size()) index_ = 0;
         return output;
     }
 
@@ -221,7 +239,7 @@ public:
         const double r = kCenter + kDepth * std::sin(TWO_PI * (phase_ + 0.25));
         left = read(left_, l);
         right = read(right_, r);
-        index_ = (index_ + 1) % kLength;
+        if (++index_ == kLength) index_ = 0;
     }
 
 private:
@@ -666,6 +684,16 @@ private:
         return out * env;
     }
 
+    double decay_factor(const Patch &p, double dt) {
+        Factor &f = factors_[static_cast<std::size_t>(&p - PATCHES.data())];
+        if (f.dt != dt) f = {dt, std::exp(-dt / std::max(0.001, p.decay / 4.0)), std::exp(-dt / std::max(0.001, p.release / 4.0))};
+        return f.decay;
+    }
+    double release_factor(const Patch &p, double dt) {
+        decay_factor(p, dt);
+        return factors_[static_cast<std::size_t>(&p - PATCHES.data())].release;
+    }
+
     double tone_sample(Voice &v, double dt) {
         const Channel &c = channels_[static_cast<std::size_t>(v.channel)];
         const Patch &p = PATCHES[static_cast<std::size_t>((c.program >> 3) & 15)];
@@ -678,7 +706,7 @@ private:
             }
             break;
         case Stage::Decay:
-            v.level = p.sustain + (v.level - p.sustain) * std::exp(-dt / std::max(0.001, p.decay / 4.0));
+            v.level = p.sustain + (v.level - p.sustain) * decay_factor(p, dt);
             if (p.sustain <= 0.0 && v.level < 1e-4) {
                 v.stage = Stage::Off;
             } else if (v.level - p.sustain < 1e-3) {
@@ -689,7 +717,7 @@ private:
             v.level = p.sustain;
             break;
         case Stage::Release:
-            v.level *= std::exp(-dt / std::max(0.001, p.release / 4.0));
+            v.level *= release_factor(p, dt);
             if (v.level < 1e-4) {
                 v.stage = Stage::Off;
             }
@@ -697,7 +725,12 @@ private:
         case Stage::Off:
             return 0.0;
         }
-        const double freq = 440.0 * std::pow(2.0, (v.note - 69 + c.bend) / 12.0);
+        if (v.freq_note != v.note || v.freq_bend != c.bend) {
+            v.freq_note = v.note;
+            v.freq_bend = c.bend;
+            v.freq = 440.0 * std::pow(2.0, (v.note - 69 + c.bend) / 12.0);
+        }
+        const double freq = v.freq;
         v.phase_c += freq * dt;
         v.phase_m += freq * p.ratio * dt;
         v.phase_c -= std::floor(v.phase_c);
@@ -733,9 +766,9 @@ private:
                         continue;
                     }
                     const double g = s * v.control_gain;
-                    const double angle = v.pan * TWO_PI / 4.0;
-                    left += g * std::cos(angle);
-                    right += g * std::sin(angle);
+                    v.pan_gains.set(v.pan);
+                    left += g * v.pan_gains.left;
+                    right += g * v.pan_gains.right;
                     reverb_send += g * channels_[static_cast<std::size_t>(v.channel)].reverb;
                     chorus_send += g * channels_[static_cast<std::size_t>(v.channel)].chorus;
                 }
@@ -759,9 +792,9 @@ private:
                 const double s = v.drum ? drum_sample(v, dt) : tone_sample(v, dt);
                 v.time += dt;
                 const double gain = 0.16 * v.velocity * v.velocity * c.volume * c.expression;
-                const double pan = v.drum ? 0.5 : c.pan;
-                left += s * gain * std::cos(pan * TWO_PI / 4.0);
-                right += s * gain * std::sin(pan * TWO_PI / 4.0);
+                v.pan.set(v.drum ? 0.5 : c.pan);
+                left += s * gain * v.pan.left;
+                right += s * gain * v.pan.right;
             }
             out[i * 2] = static_cast<float>(std::tanh(left));
             out[i * 2 + 1] = static_cast<float>(std::tanh(right));
@@ -1025,6 +1058,12 @@ private:
     std::array<Voice, MAX_VOICES> voices_{};
     std::uint64_t age_ = 0;
     std::uint64_t noise_ = 0x9e3779b97f4a7c15ull;
+    struct Factor {
+        double dt = 0.0;
+        double decay = 0.0;
+        double release = 0.0;
+    };
+    std::array<Factor, 16> factors_{};
 };
 
 const CodecRegistrar registrar{Codec{"midi", "MIDI sequence synthesizer (DLS wavetable, FM fallback)", MediaType::AUDIO, CodecID::MIDI,
