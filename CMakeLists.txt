@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    if(APPLE)
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS version")
+    endif()
     project(nxmpeg VERSION 0.1.0 LANGUAGES CXX)
     include(CTest)
     option(NXMPEG_BUILD_NXPLAYER "Build the nxplayer macOS app" ${APPLE})
@@ -83,7 +86,10 @@ nxmpeg_library(nxscale SOURCES src/libnxscale/scale.cpp DEPENDS nxutil)
 nxmpeg_library(nxresample SOURCES src/libnxresample/resample.cpp DEPENDS nxutil)
 nxmpeg_library(nxfilter SOURCES src/libnxfilter/graph.cpp src/libnxfilter/allfilters.cpp
     DEPENDS nxutil nxscale nxresample)
-nxmpeg_library(nxdevice SOURCES src/libnxdevice/alldevices.cpp DEPENDS nxutil)
+nxmpeg_library(nxdevice SOURCES src/libnxdevice/alldevices.cpp src/libnxdevice/audiotoolbox.cpp DEPENDS nxutil)
+if(APPLE)
+    target_link_libraries(nxdevice PRIVATE "-framework AudioToolbox" "-framework CoreAudio")
+endif()
 
 nxmpeg_plugin(nxformat avi SOURCES src/formats/avi/avi.cpp)
 nxmpeg_plugin(nxformat bink SOURCES src/formats/bink/bink.cpp)

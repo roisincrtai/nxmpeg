@@ -2,7 +2,7 @@
 
 nxmpeg ("Next MPEG") is a self-contained C++20 multimedia framework whose architecture mirrors FFmpeg's library split, written from scratch (it contains no FFmpeg code). A set of small shared libraries provides the core types and registries (codecs, demuxers, filters, devices, scaling, resampling) in the `nx` namespace, while every container demuxer and every decoder is built as an independently loadable plugin module. On macOS, H.264 is decoded through VideoToolbox when hardware decoding is available, with an in-house software decoder as fallback. The repository also contains `nxplayer`, a small macOS player built on the framework.
 
-nxmpeg uses only standard C++20 and system facilities (`dlopen`, plus CoreFoundation, CoreVideo, CoreMedia and VideoToolbox on Apple platforms). It has no third-party dependencies.
+nxmpeg uses only standard C++20 and system facilities (`dlopen`, plus CoreFoundation, CoreVideo, CoreMedia, VideoToolbox, AudioToolbox and CoreAudio on Apple platforms). It has no third-party dependencies.
 
 ## Library mapping
 
@@ -12,9 +12,9 @@ nxmpeg uses only standard C++20 and system facilities (`dlopen`, plus CoreFounda
 | `libavcodec`    | `libnxcodec`    | `Codec` registry, `CodecContext`, `Packet`, `CodecParameters`, `Subtitle`, send/receive decode API, VideoToolbox session wrapper |
 | `libavformat`   | `libnxformat`   | `InputFormat` registry and probing, `FormatContext`, `Stream`, `IOContext` (file and memory I/O), RIFF helpers |
 | `libavfilter`   | `libnxfilter`   | `FilterGraph` with `buffer`/`abuffer`, `buffersink`/`abuffersink`, `null`/`anull`, `scale` and `aresample` filters |
-| `libavdevice`   | `libnxdevice`   | `Device` registry and `DeviceContext`; ships `null` (video) and `anull` (audio) output devices |
+| `libavdevice`   | `libnxdevice`   | `Device` registry and `DeviceContext`; ships `null` (video) and `anull` (audio) output devices, and `audiotoolbox` (Core Audio output) on macOS |
 | `libswscale`    | `libnxscale`    | `ScaleContext`: YUV 4:2:0/4:2:2/4:4:4, NV12, YUYV, gray, PAL8, RGB/BGR input to BGRA or RGBA, bilinear or point |
-| `libswresample` | `libnxresample` | `ResampleContext`: sample rate, sample format and channel layout conversion |
+| `libswresample` | `libnxresample` | `ResampleContext`: sample rate, sample format and channel layout conversion, linear or Kaiser-windowed sinc |
 
 Function names follow the FFmpeg originals where practical (`open_input`, `find_stream_info`, `find_best_stream`, `read_frame`, `alloc_context3`, `open2`, `send_packet`, `receive_frame`, `decode_subtitle2`, `hwdevice_ctx_create`, ...).
 
@@ -27,7 +27,7 @@ src/
   libnxcodec/         codec registry and decode API
   libnxformat/        demuxer registry, FormatContext, IOContext
   libnxfilter/        filter graph and built-in filters
-  libnxdevice/        device registry and null outputs
+  libnxdevice/        device registry, null outputs and the AudioToolbox output
   libnxscale/         pixel format conversion and scaling
   libnxresample/      audio resampling and conversion
   formats/            container demuxer plugins (avi, bink, mov, wav, mid, srt)
@@ -197,6 +197,33 @@ dec->open2();
 
 When a VideoToolbox device is attached and the system reports hardware H.264 support, frames are produced as `PixelFormat::VIDEOTOOLBOX` with the decoded surface in `Frame::hw_surface`; `nx::hwframe_transfer_data()` copies such a frame to system memory. If the hardware session fails or does not confirm output, the decoder switches to the software path, replaying the buffered packets, and continues with `YUV420P` frames. Without a device context, or on non-Apple platforms (where the VideoToolbox code is stubbed out), decoding is software only.
 
+## Audio output
+
+`libnxdevice` has two audio outputs: `anull`, which discards sound, and on macOS `audiotoolbox`, which plays through the default output device with an AudioUnit and follows it when the system changes it. Both work in two modes:
+
+- **Push:** open without a callback and call `write_frame()` with frames in any sample format; the device converts them to float and queues up to a quarter of a second, waiting while the queue is full.
+- **Pull:** set `DeviceParameters::render` to a callback that fills `frames` interleaved float frames of `channels` channels; the device calls it from its own real-time thread (Core Audio's, or a timed thread for `anull`). The callback must not block or allocate.
+
+```cpp
+nx::DeviceParameters p;
+p.type = nx::MediaType::AUDIO;
+p.sample_rate = 48000;
+p.ch_layout = nx::channel_layout_default(2);
+p.buffer_size = 256;
+p.render = [&](float *samples, int frames, int channels) { mixer.render(samples, frames, channels); };
+std::unique_ptr<nx::DeviceContext> out;
+nx::DeviceContext::open(out, nx::find_device("audiotoolbox"), p);
+nx::DeviceStatus s = out->status();
+out->stop();
+out->start();
+```
+
+A sample rate of 0 asks for the hardware rate and a buffer size of 0 for the system's choice. `open()` starts playing. `DeviceStatus` reports whether the device runs, the endpoint's name, the rate, channels, buffer size, latency, frames played and underruns; its latency adds the device's latency, safety offset, stream latency and buffer size, plus whatever is queued in push mode.
+
+## Resampling quality
+
+`ResampleContext` interpolates linearly unless `set_filter(nx::ResampleFilter::SINC, half_length, cutoff)` is called before `init()`. The sinc filter is a Kaiser window (beta 10) over `2 * half_length` taps, tabulated in 1024 phases with linear interpolation between them, cut off at `cutoff` times the lower Nyquist frequency. With the defaults (32, 0.9) a 1 kHz sine converted from 44.1 kHz to 48 kHz keeps a signal-to-noise ratio of about 115 dB, against about 55 dB for linear interpolation; the test requires 90 dB.
+
 ## nxplayer
 
 `src/tools/nxplayer` is a macOS application (Swift UI on top of a C++ playback core) that plays files through nxmpeg:
@@ -212,7 +239,7 @@ The app bundle is self-contained: `nxmpeg_embed_runtime(nxplayer)` places the li
 
 ## Tests
 
-`src/tests/nxmpeg_tests.cpp` builds the `nxmpeg_tests` executable, registered with CTest as `nxmpeg.core`. It loads the plugins from `NXMPEG_PLUGIN_DIRECTORY`, checks that they register, and exercises WAV, SRT and MIDI demuxing and decoding, resampling, MS Video 1 decoding, and the filter graph using inputs generated in memory. Any file paths passed on the command line are additionally demuxed and decoded end to end:
+`src/tests/nxmpeg_tests.cpp` builds the `nxmpeg_tests` executable, registered with CTest as `nxmpeg.core`. It loads the plugins from `NXMPEG_PLUGIN_DIRECTORY`, checks that they register, and exercises WAV, SRT and MIDI demuxing and decoding, resampling and its quality, the audio outputs (the `audiotoolbox` checks are skipped when the machine has no output device), MS Video 1 decoding, and the filter graph using inputs generated in memory. Any file paths passed on the command line are additionally demuxed and decoded end to end:
 
 ```sh
 ctest --test-dir build

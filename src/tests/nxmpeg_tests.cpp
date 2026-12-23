@@ -1,4 +1,5 @@
 #include "libnxcodec/nxcodec.hpp"
+#include "libnxdevice/nxdevice.hpp"
 #include "libnxfilter/nxfilter.hpp"
 #include "libnxformat/nxformat.hpp"
 #include "libnxresample/nxresample.hpp"
@@ -6,10 +7,13 @@
 #include "libnxutil/error.hpp"
 #include "libnxutil/plugin.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -100,6 +104,141 @@ void test_wav() {
     }
     check(decoded == samples, "all wav samples decoded");
     check(converted > samples * 5 && converted < samples * 6, "wav resampled to 44.1 kHz");
+}
+
+double sine_snr(nx::ResampleFilter filter, bool use_filter) {
+    const int in_rate = 44100;
+    const int out_rate = 48000;
+    const double frequency = 1000.0;
+    const double pi = 3.14159265358979323846;
+    auto swr = nx::ResampleContext::alloc_set_opts2(nx::channel_layout_default(1), nx::SampleFormat::FLT, out_rate,
+                                                    nx::channel_layout_default(1), nx::SampleFormat::FLT, in_rate);
+    if (use_filter) {
+        check(swr->set_filter(filter, 32, 0.9) == 0, "resampler filter is accepted");
+    }
+    check(swr->init() >= 0, "resampler initialises for the sine");
+    std::vector<float> output;
+    const int block = 441;
+    for (int start = 0; start < in_rate; start += block) {
+        nx::Frame in;
+        in.nb_samples = block;
+        in.format = static_cast<int>(nx::SampleFormat::FLT);
+        in.sample_rate = in_rate;
+        in.ch_layout = nx::channel_layout_default(1);
+        in.get_buffer();
+        for (int i = 0; i < block; ++i) {
+            const float v = static_cast<float>(0.5 * std::sin(2.0 * pi * frequency * (start + i) / in_rate));
+            std::memcpy(in.data[0].data() + static_cast<std::size_t>(i) * 4, &v, 4);
+        }
+        nx::Frame out;
+        const int made = swr->convert_frame(out, &in);
+        for (int i = 0; i < made; ++i) {
+            float v = 0.0f;
+            std::memcpy(&v, out.data[0].data() + static_cast<std::size_t>(i) * 4, 4);
+            output.push_back(v);
+        }
+    }
+    nx::Frame tail;
+    const int made = swr->convert_frame(tail, nullptr);
+    for (int i = 0; i < made; ++i) {
+        float v = 0.0f;
+        std::memcpy(&v, tail.data[0].data() + static_cast<std::size_t>(i) * 4, 4);
+        output.push_back(v);
+    }
+    check(std::abs(static_cast<int>(output.size()) - out_rate) <= 2, "one second in gives one second out: " + std::to_string(output.size()));
+    double signal = 0.0;
+    double noise = 0.0;
+    for (std::size_t n = 2000; n + 2000 < output.size(); ++n) {
+        const double expected = 0.5 * std::sin(2.0 * pi * frequency * static_cast<double>(n) / out_rate);
+        signal += expected * expected;
+        noise += (output[n] - expected) * (output[n] - expected);
+    }
+    return 10.0 * std::log10(signal / std::max(noise, 1e-30));
+}
+
+void test_resample_quality() {
+    const double linear = sine_snr(nx::ResampleFilter::LINEAR, false);
+    const double sinc = sine_snr(nx::ResampleFilter::SINC, true);
+    std::printf("  44.1 kHz to 48 kHz, 1 kHz sine: linear %.1f dB, sinc %.1f dB\n", linear, sinc);
+    check(linear > 40.0, "linear resampling keeps a 1 kHz sine above 40 dB");
+    check(sinc > 90.0, "sinc resampling keeps a 1 kHz sine above 90 dB");
+    auto swr = nx::ResampleContext::alloc_set_opts2(nx::channel_layout_default(1), nx::SampleFormat::FLT, 48000,
+                                                    nx::channel_layout_default(1), nx::SampleFormat::FLT, 44100);
+    check(swr->set_filter(nx::ResampleFilter::SINC, 1, 0.9) == nx::ERROR_EINVAL, "too short a filter is refused");
+    check(swr->set_filter(nx::ResampleFilter::SINC, 32, 1.5) == nx::ERROR_EINVAL, "a cutoff above Nyquist is refused");
+}
+
+void test_audio_devices() {
+    check(nx::find_device("anull") != nullptr, "anull device registered");
+    std::atomic<int> calls{0};
+    nx::DeviceParameters parameters;
+    parameters.type = nx::MediaType::AUDIO;
+    parameters.sample_rate = 48000;
+    parameters.sample_fmt = nx::SampleFormat::FLT;
+    parameters.ch_layout = nx::channel_layout_default(2);
+    parameters.buffer_size = 256;
+    parameters.render = [&](float *samples, int frames, int channels) {
+        std::fill(samples, samples + static_cast<std::ptrdiff_t>(frames) * channels, 0.0f);
+        calls.fetch_add(1);
+    };
+    std::unique_ptr<nx::DeviceContext> null_device;
+    check(nx::DeviceContext::open(null_device, nx::find_device("anull"), parameters) == 0, "anull opens with a render callback");
+    for (int i = 0; i < 200 && calls.load() < 3; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    check(calls.load() >= 3, "anull pulls audio from the render callback");
+    check(null_device && null_device->status().running && null_device->status().sample_rate == 48000, "anull reports its state");
+    if (null_device) {
+        null_device->stop();
+        check(!null_device->status().running, "anull stops");
+    }
+    null_device.reset();
+
+    nx::DeviceParameters push;
+    push.type = nx::MediaType::AUDIO;
+    std::unique_ptr<nx::DeviceContext> pushed;
+    check(nx::DeviceContext::open(pushed, nx::find_device("anull"), push) == 0, "anull opens without a callback");
+    nx::Frame frame;
+    frame.nb_samples = 64;
+    frame.format = static_cast<int>(nx::SampleFormat::S16);
+    frame.sample_rate = 48000;
+    frame.ch_layout = nx::channel_layout_default(2);
+    frame.get_buffer();
+    check(pushed && pushed->write_frame(frame) == 0, "anull accepts frames");
+
+#if defined(__APPLE__)
+    const nx::Device *toolbox = nx::find_device("audiotoolbox");
+    check(toolbox != nullptr && toolbox->type == nx::MediaType::AUDIO, "audiotoolbox device registered");
+    calls.store(0);
+    std::unique_ptr<nx::DeviceContext> output;
+    const int opened = nx::DeviceContext::open(output, toolbox, parameters);
+    if (opened < 0) {
+        std::printf("  audiotoolbox: no output device (%s), not checked\n", nx::err2str(opened).c_str());
+        return;
+    }
+    for (int i = 0; i < 400 && calls.load() < 3; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const nx::DeviceStatus status = output->status();
+    std::printf("  audiotoolbox: %s, %d Hz, %d channels, %d frames per buffer, %.1f ms latency\n", status.endpoint.c_str(),
+                status.sample_rate, status.channels, status.buffer_size, status.latency * 1000.0);
+    check(calls.load() >= 3, "audiotoolbox pulls audio from the render callback");
+    check(status.running && status.sample_rate == 48000 && status.channels == 2 && status.frames > 0, "audiotoolbox reports its state");
+    check(status.latency > 0.0 && status.latency < 1.0, "audiotoolbox reports a latency");
+    check(output->stop() == 0 && !output->status().running, "audiotoolbox stops");
+    const int after = calls.load();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    check(calls.load() == after, "a stopped device pulls nothing");
+    check(output->start() == 0 && output->status().running, "audiotoolbox starts again");
+    output.reset();
+
+    std::unique_ptr<nx::DeviceContext> queued;
+    check(nx::DeviceContext::open(queued, toolbox, push) == 0, "audiotoolbox opens without a callback");
+    if (queued) {
+        check(queued->write_frame(frame) == 0, "audiotoolbox accepts frames");
+        check(queued->status().sample_rate > 0, "audiotoolbox uses the hardware rate when none is asked");
+    }
+#endif
 }
 
 void test_srt() {
@@ -365,6 +504,8 @@ int main(int argc, char **argv) {
     check(nx::find_input_format("avi") != nullptr, "avi demuxer registered");
     check(nx::find_decoder(nx::CodecID::MSVIDEO1) != nullptr, "msvideo1 decoder registered");
     test_wav();
+    test_resample_quality();
+    test_audio_devices();
     test_srt();
     test_midi();
     test_midi_song();

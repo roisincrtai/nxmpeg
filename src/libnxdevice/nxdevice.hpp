@@ -6,6 +6,7 @@
 #include "libnxutil/pixfmt.hpp"
 #include "libnxutil/samplefmt.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -15,6 +16,8 @@ namespace nx {
 
 enum class DeviceDirection { INPUT, OUTPUT };
 
+using AudioRenderCallback = std::function<void(float *samples, int frames, int channels)>;
+
 struct DeviceParameters {
     MediaType type = MediaType::UNKNOWN;
     int width = 0;
@@ -23,6 +26,19 @@ struct DeviceParameters {
     int sample_rate = 0;
     SampleFormat sample_fmt = SampleFormat::NONE;
     ChannelLayout ch_layout;
+    int buffer_size = 0;
+    AudioRenderCallback render;
+};
+
+struct DeviceStatus {
+    bool running = false;
+    std::string endpoint;
+    int sample_rate = 0;
+    int channels = 0;
+    int buffer_size = 0;
+    double latency = 0.0;
+    std::int64_t frames = 0;
+    std::int64_t underruns = 0;
 };
 
 class DeviceImpl {
@@ -33,6 +49,9 @@ public:
     virtual int write_frame(const Frame &) { return -1; }
     virtual int read_frame(Frame &) { return -1; }
     virtual void close() {}
+    virtual int start() { return 0; }
+    virtual int stop() { return 0; }
+    virtual DeviceStatus status() const { return {}; }
 };
 
 struct Device {
@@ -58,6 +77,9 @@ public:
 
     int write_frame(const Frame &frame);
     int read_frame(Frame &frame);
+    int start();
+    int stop();
+    DeviceStatus status() const;
 
     const Device *device = nullptr;
     DeviceParameters parameters;

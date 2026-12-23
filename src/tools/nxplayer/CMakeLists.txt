@@ -37,6 +37,7 @@ target_link_libraries(nxplayer PRIVATE nxformat nxscale nxresample
     "-framework Metal" "-framework MetalPerformanceShaders"
 )
 target_include_directories(nxplayer PRIVATE core common)
+target_link_options(nxplayer PRIVATE "SHELL:-Xlinker -no_warn_duplicate_libraries")
 target_compile_options(nxplayer PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:-cxx-interoperability-mode=default>"
     "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-Xcc -std=c++20>"
