@@ -17,6 +17,8 @@ constexpr int FRAME_SAMPLES = 1024;
 constexpr int MAX_VOICES = 48;
 constexpr int MAX_SAMPLE_VOICES = 64;
 constexpr int CONTROL_INTERVAL = 32;
+constexpr int SPAN = 256;
+constexpr int GROUP = 4;
 constexpr double SILENCE_DB = 96.0;
 constexpr double REVERB_INPUT = 0.0062;
 constexpr double DRY_GAIN = 1.08;
@@ -122,6 +124,21 @@ struct EnvelopeState {
     double value = 0.0;
     double attack = 0.0;
     double decay = 0.0;
+    double sustain_db = SILENCE_DB;
+};
+
+struct Remembered {
+    std::uint64_t input = ~std::uint64_t{0};
+    double value = 0.0;
+    template <typename Compute> double get(double x, Compute compute) {
+        std::uint64_t bits = 0;
+        std::memcpy(&bits, &x, sizeof bits);
+        if (bits != input) {
+            input = bits;
+            value = compute(x);
+        }
+        return value;
+    }
 };
 
 struct SampleVoice {
@@ -146,43 +163,38 @@ struct SampleVoice {
     PanGains pan_gains;
     EnvelopeState volume;
     EnvelopeState pitch;
+    Remembered pitch_factor;
+    Remembered volume_factor;
+    Remembered tremolo_factor;
 };
 
-class CombFilter {
-public:
+struct CombFilter {
     CombFilter() = default;
-    CombFilter(std::size_t length, double rt60) : buffer_(length, 0.0f) {
-        feedback_ = static_cast<float>(std::pow(10.0, -3.0 * static_cast<double>(length) / (rt60 * OUTPUT_RATE)));
+    CombFilter(std::size_t length, double rt60) : buffer(length, 0.0f) {
+        feedback = static_cast<float>(std::pow(10.0, -3.0 * static_cast<double>(length) / (rt60 * OUTPUT_RATE)));
     }
-    float process(float input, float damping) {
-        const float output = buffer_[index_];
-        store_ = output * (1.0f - damping) + store_ * damping;
-        buffer_[index_] = input + store_ * feedback_;
-        if (++index_ == buffer_.size()) index_ = 0;
-        return output;
+    std::size_t room() const { return buffer.size() - index; }
+    void advance(std::size_t count) {
+        index += count;
+        if (index == buffer.size()) index = 0;
     }
 
-private:
-    std::vector<float> buffer_ = std::vector<float>(1, 0.0f);
-    std::size_t index_ = 0;
-    float store_ = 0.0f;
-    float feedback_ = 0.0f;
+    std::vector<float> buffer = std::vector<float>(1, 0.0f);
+    std::size_t index = 0;
+    float store = 0.0f;
+    float feedback = 0.0f;
 };
 
-class AllpassFilter {
-public:
-    explicit AllpassFilter(std::size_t length = 1) : buffer_(length, 0.0f) {}
-    float process(float input) {
-        const float delayed = buffer_[index_];
-        const float output = delayed - input;
-        buffer_[index_] = input + delayed * 0.5f;
-        if (++index_ == buffer_.size()) index_ = 0;
-        return output;
+struct AllpassFilter {
+    explicit AllpassFilter(std::size_t length = 1) : buffer(length, 0.0f) {}
+    std::size_t room() const { return buffer.size() - index; }
+    void advance(std::size_t count) {
+        index += count;
+        if (index == buffer.size()) index = 0;
     }
 
-private:
-    std::vector<float> buffer_;
-    std::size_t index_ = 0;
+    std::vector<float> buffer;
+    std::size_t index = 0;
 };
 
 class Reverb {
@@ -190,40 +202,87 @@ public:
     static constexpr double RT60 = 3.8;
 
     Reverb() {
-        static constexpr std::array<std::size_t, 8> combs = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
-        static constexpr std::array<std::size_t, 4> allpasses = {556, 441, 341, 225};
+        static constexpr std::array<std::size_t, COMBS> combs = {1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617};
+        static constexpr std::array<std::size_t, ALLPASSES> allpasses = {556, 441, 341, 225};
         constexpr std::size_t spread = 23;
         for (std::size_t i = 0; i < combs.size(); ++i) {
-            left_combs_[i] = CombFilter(combs[i], RT60);
-            right_combs_[i] = CombFilter(combs[i] + spread, RT60);
+            combs_[i] = CombFilter(combs[i], RT60);
+            combs_[i + COMBS] = CombFilter(combs[i] + spread, RT60);
         }
         for (std::size_t i = 0; i < allpasses.size(); ++i) {
-            left_allpasses_[i] = AllpassFilter(allpasses[i]);
-            right_allpasses_[i] = AllpassFilter(allpasses[i] + spread);
+            allpasses_[i] = AllpassFilter(allpasses[i]);
+            allpasses_[i + ALLPASSES] = AllpassFilter(allpasses[i] + spread);
         }
     }
 
-    void process(float input, float &left, float &right) {
-        constexpr float damping = 0.25f;
-        float l = 0.0f;
-        float r = 0.0f;
-        for (std::size_t i = 0; i < left_combs_.size(); ++i) {
-            l += left_combs_[i].process(input, damping);
-            r += right_combs_[i].process(input, damping);
+    void process(const float *input, float *left, float *right, int count) {
+        auto remaining = static_cast<std::size_t>(count);
+        while (remaining > 0) {
+            std::size_t part = remaining;
+            for (const CombFilter &c : combs_) part = std::min(part, c.room());
+            for (const AllpassFilter &a : allpasses_) part = std::min(part, a.room());
+            run(input, left, right, part);
+            for (CombFilter &c : combs_) c.advance(part);
+            for (AllpassFilter &a : allpasses_) a.advance(part);
+            input += part;
+            left += part;
+            right += part;
+            remaining -= part;
         }
-        for (std::size_t i = 0; i < left_allpasses_.size(); ++i) {
-            l = left_allpasses_[i].process(l);
-            r = right_allpasses_[i].process(r);
-        }
-        left = l;
-        right = r;
     }
 
 private:
-    std::array<CombFilter, 8> left_combs_;
-    std::array<CombFilter, 8> right_combs_;
-    std::array<AllpassFilter, 4> left_allpasses_;
-    std::array<AllpassFilter, 4> right_allpasses_;
+    static constexpr std::size_t COMBS = 8;
+    static constexpr std::size_t ALLPASSES = 4;
+
+    void run(const float *input, float *left, float *right, std::size_t count) {
+        constexpr float damping = 0.25f;
+        std::array<float *, COMBS * 2> comb{};
+        std::array<float, COMBS * 2> store{};
+        std::array<float, COMBS * 2> feedback{};
+        std::array<float *, ALLPASSES * 2> allpass{};
+        for (std::size_t i = 0; i < COMBS * 2; ++i) {
+            comb[i] = combs_[i].buffer.data() + combs_[i].index;
+            store[i] = combs_[i].store;
+            feedback[i] = combs_[i].feedback;
+        }
+        for (std::size_t i = 0; i < ALLPASSES * 2; ++i) {
+            allpass[i] = allpasses_[i].buffer.data() + allpasses_[i].index;
+        }
+        for (std::size_t n = 0; n < count; ++n) {
+            const float in = input[n];
+            float l = 0.0f;
+            float r = 0.0f;
+            for (std::size_t i = 0; i < COMBS; ++i) {
+                const float output_left = comb[i][n];
+                store[i] = output_left * (1.0f - damping) + store[i] * damping;
+                comb[i][n] = in + store[i] * feedback[i];
+                l += output_left;
+                const float output_right = comb[i + COMBS][n];
+                store[i + COMBS] = output_right * (1.0f - damping) + store[i + COMBS] * damping;
+                comb[i + COMBS][n] = in + store[i + COMBS] * feedback[i + COMBS];
+                r += output_right;
+            }
+            for (std::size_t i = 0; i < ALLPASSES; ++i) {
+                const float delayed_left = allpass[i][n];
+                const float output_left = delayed_left - l;
+                allpass[i][n] = l + delayed_left * 0.5f;
+                l = output_left;
+                const float delayed_right = allpass[i + ALLPASSES][n];
+                const float output_right = delayed_right - r;
+                allpass[i + ALLPASSES][n] = r + delayed_right * 0.5f;
+                r = output_right;
+            }
+            left[n] = l;
+            right[n] = r;
+        }
+        for (std::size_t i = 0; i < COMBS * 2; ++i) {
+            combs_[i].store = store[i];
+        }
+    }
+
+    std::array<CombFilter, COMBS * 2> combs_;
+    std::array<AllpassFilter, ALLPASSES * 2> allpasses_;
 };
 
 class Chorus {
@@ -235,6 +294,15 @@ public:
         right_[index_] = input;
         phase_ += kRate / OUTPUT_RATE;
         phase_ -= std::floor(phase_);
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &input, sizeof bits);
+        quiet_ = bits == 0 ? std::min(quiet_ + 1, kLength) : 0;
+        if (quiet_ == kLength) {
+            left = 0.0f;
+            right = 0.0f;
+            if (++index_ == kLength) index_ = 0;
+            return;
+        }
         const double l = kCenter + kDepth * std::sin(TWO_PI * phase_);
         const double r = kCenter + kDepth * std::sin(TWO_PI * (phase_ + 0.25));
         left = read(left_, l);
@@ -262,8 +330,52 @@ private:
     std::vector<float> left_;
     std::vector<float> right_;
     std::size_t index_ = 0;
+    std::size_t quiet_ = kLength;
     double phase_ = 0.0;
 };
+
+double tanh_near(double x) {
+    const double a = std::min(std::fabs(x), 20.0);
+    const double y = 2.0 * a;
+    const double k = std::floor(y * 1.4426950408889634 + 0.5);
+    const double r = (y - k * 0x1.62e42fee00000p-1) - k * 0x1.a39ef35793c76p-33;
+    double p = 1.0 / 6227020800.0;
+    p = p * r + 1.0 / 479001600.0;
+    p = p * r + 1.0 / 39916800.0;
+    p = p * r + 1.0 / 3628800.0;
+    p = p * r + 1.0 / 362880.0;
+    p = p * r + 1.0 / 40320.0;
+    p = p * r + 1.0 / 5040.0;
+    p = p * r + 1.0 / 720.0;
+    p = p * r + 1.0 / 120.0;
+    p = p * r + 1.0 / 24.0;
+    p = p * r + 1.0 / 6.0;
+    p = p * r + 0.5;
+    p = p * r + 1.0;
+    p = p * r;
+    const auto bits = static_cast<std::uint64_t>(static_cast<std::int64_t>(k) + 1023) << 52;
+    double scale = 0.0;
+    std::memcpy(&scale, &bits, sizeof scale);
+    const double grown = scale * p + (scale - 1.0);
+    return grown / (grown + 2.0);
+}
+
+void squash(const double *in, float *out, int count) {
+    std::array<double, SPAN> near{};
+    for (int n = 0; n < count; ++n) {
+        near[static_cast<std::size_t>(n)] = tanh_near(in[n]);
+    }
+    for (int n = 0; n < count; ++n) {
+        const double t = near[static_cast<std::size_t>(n)];
+        const double margin = t * 0x1p-40;
+        const float f = static_cast<float>(t);
+        if (static_cast<float>(t - margin) == f && static_cast<float>(t + margin) == f) {
+            out[n * 2] = std::copysign(f, static_cast<float>(in[n]));
+        } else {
+            out[n * 2] = static_cast<float>(std::tanh(in[n]));
+        }
+    }
+}
 
 std::string default_sound_bank() {
 #if defined(__APPLE__)
@@ -742,68 +854,114 @@ private:
     void render(float *out, int count) {
         const double dt = 1.0 / OUTPUT_RATE;
         bool any_voice = false;
-        for (int i = 0; i < count; ++i) {
+        int i = 0;
+        while (i < count) {
             const double now = static_cast<double>(sample_) * dt;
             while (next_event_ < events_.size() && events_[next_event_].time <= now) {
                 apply(events_[next_event_++]);
             }
-            double left = 0.0;
-            double right = 0.0;
-            double reverb_send = 0.0;
-            double chorus_send = 0.0;
-            if (bank_) {
-                const bool control = (sample_ % CONTROL_INTERVAL) == 0;
-                for (auto &v : sample_voices_) {
-                    if (!v.active) {
-                        continue;
+            int length = std::min(count - i, SPAN);
+            if (next_event_ < events_.size()) {
+                const double time = events_[next_event_].time;
+                for (int k = 1; k < length; ++k) {
+                    if (time <= static_cast<double>(sample_ + k) * dt) {
+                        length = k;
+                        break;
                     }
-                    any_voice = true;
-                    if (control) {
-                        update_control(v, CONTROL_INTERVAL * dt);
-                    }
-                    const double s = fetch(v);
-                    if (!v.active) {
-                        continue;
-                    }
-                    const double g = s * v.control_gain;
-                    v.pan_gains.set(v.pan);
-                    left += g * v.pan_gains.left;
-                    right += g * v.pan_gains.right;
-                    reverb_send += g * channels_[static_cast<std::size_t>(v.channel)].reverb;
-                    chorus_send += g * channels_[static_cast<std::size_t>(v.channel)].chorus;
                 }
-                float chorus_left = 0.0f;
-                float chorus_right = 0.0f;
-                chorus_.process(static_cast<float>(chorus_send), chorus_left, chorus_right);
-                left += chorus_left * CHORUS_LEVEL;
-                right += chorus_right * CHORUS_LEVEL;
-                float wet_left = 0.0f;
-                float wet_right = 0.0f;
-                reverb_.process(static_cast<float>(reverb_send * REVERB_INPUT), wet_left, wet_right);
-                left += wet_left;
-                right += wet_right;
             }
-            for (auto &v : voices_) {
-                if (v.stage == Stage::Off) {
-                    continue;
-                }
-                any_voice = true;
-                const Channel &c = channels_[static_cast<std::size_t>(v.channel)];
-                const double s = v.drum ? drum_sample(v, dt) : tone_sample(v, dt);
-                v.time += dt;
-                const double gain = 0.16 * v.velocity * v.velocity * c.volume * c.expression;
-                v.pan.set(v.drum ? 0.5 : c.pan);
-                left += s * gain * v.pan.left;
-                right += s * gain * v.pan.right;
-            }
-            out[i * 2] = static_cast<float>(std::tanh(left));
-            out[i * 2 + 1] = static_cast<float>(std::tanh(right));
-            ++sample_;
+            render_span(out + static_cast<std::ptrdiff_t>(i) * 2, length, any_voice);
+            i += length;
         }
         const double now = static_cast<double>(sample_) * dt;
         if (next_event_ >= events_.size() && (!any_voice || now > end_time_ + TAIL_SECONDS)) {
             finished_ = true;
         }
+    }
+
+    void render_span(float *out, int length, bool &any_voice) {
+        const double dt = 1.0 / OUTPUT_RATE;
+        std::array<double, SPAN> left{};
+        std::array<double, SPAN> right{};
+        if (bank_) {
+            std::array<double, SPAN> reverb_send{};
+            std::array<double, SPAN> chorus_send{};
+            const Sends sends{left.data(), right.data(), reverb_send.data(), chorus_send.data()};
+            int sounding = 0;
+            for (auto &v : sample_voices_) {
+                if (!v.active) {
+                    continue;
+                }
+                any_voice = true;
+                Sound &sound = sounds_[static_cast<std::size_t>(sounding)];
+                if (play(v, sound.samples.data(), length) == 0) {
+                    continue;
+                }
+                v.pan_gains.set(v.pan);
+                sound.left = v.pan_gains.left;
+                sound.right = v.pan_gains.right;
+                const Channel &c = channels_[static_cast<std::size_t>(v.channel)];
+                sound.reverb = c.reverb;
+                sound.chorus = c.chorus;
+                if (++sounding == GROUP) {
+                    mix<GROUP>(sounds_.data(), sends, length);
+                    sounding = 0;
+                }
+            }
+            switch (sounding) {
+            case 3:
+                mix<3>(sounds_.data(), sends, length);
+                break;
+            case 2:
+                mix<2>(sounds_.data(), sends, length);
+                break;
+            case 1:
+                mix<1>(sounds_.data(), sends, length);
+                break;
+            default:
+                break;
+            }
+            std::array<float, SPAN> wet_in{};
+            std::array<float, SPAN> wet_left{};
+            std::array<float, SPAN> wet_right{};
+            for (int n = 0; n < length; ++n) {
+                wet_in[static_cast<std::size_t>(n)] = static_cast<float>(reverb_send[n] * REVERB_INPUT);
+            }
+            reverb_.process(wet_in.data(), wet_left.data(), wet_right.data(), length);
+            for (int n = 0; n < length; ++n) {
+                float chorus_left = 0.0f;
+                float chorus_right = 0.0f;
+                chorus_.process(static_cast<float>(chorus_send[n]), chorus_left, chorus_right);
+                left[n] += chorus_left * CHORUS_LEVEL;
+                right[n] += chorus_right * CHORUS_LEVEL;
+                left[n] += wet_left[static_cast<std::size_t>(n)];
+                right[n] += wet_right[static_cast<std::size_t>(n)];
+            }
+        }
+        bool tones = false;
+        for (const auto &v : voices_) {
+            tones = tones || v.stage != Stage::Off;
+        }
+        if (tones) {
+            any_voice = true;
+            for (int n = 0; n < length; ++n) {
+                for (auto &v : voices_) {
+                    if (v.stage == Stage::Off) {
+                        continue;
+                    }
+                    const Channel &c = channels_[static_cast<std::size_t>(v.channel)];
+                    const double s = v.drum ? drum_sample(v, dt) : tone_sample(v, dt);
+                    v.time += dt;
+                    const double gain = 0.16 * v.velocity * v.velocity * c.volume * c.expression;
+                    v.pan.set(v.drum ? 0.5 : c.pan);
+                    left[n] += s * gain * v.pan.left;
+                    right[n] += s * gain * v.pan.right;
+                }
+            }
+        }
+        squash(left.data(), out, length);
+        squash(right.data(), out + 1, length);
+        sample_ += length;
     }
 
     void sample_note_on(int ch, int note, int velocity) {
@@ -870,6 +1028,7 @@ private:
         e.attack = shape.attack * std::pow(2.0, -shape.velocity_to_attack * (velocity / 128.0) / 1200.0);
         e.decay = shape.decay * std::pow(2.0, shape.key_to_decay * (note / 128.0) / 1200.0);
         e.stage = shape.delay > 0.0 ? EnvelopeStage::Delay : EnvelopeStage::Attack;
+        e.sustain_db = shape.sustain <= 1e-5 ? SILENCE_DB : -20.0 * std::log10(shape.sustain);
     }
 
     void release(SampleVoice &v) {
@@ -887,7 +1046,7 @@ private:
 
     static void advance_volume(EnvelopeState &e, const midi::Envelope &shape, double dt) {
         e.time += dt;
-        const double sustain_db = shape.sustain <= 1e-5 ? SILENCE_DB : -20.0 * std::log10(shape.sustain);
+        const double sustain_db = e.sustain_db;
         switch (e.stage) {
         case EnvelopeStage::Delay:
             e.amplitude = 0.0;
@@ -933,7 +1092,7 @@ private:
         }
     }
 
-    static double volume_gain(const EnvelopeState &e) {
+    static double volume_gain(const EnvelopeState &e, Remembered &factor) {
         switch (e.stage) {
         case EnvelopeStage::Delay:
         case EnvelopeStage::Attack:
@@ -941,7 +1100,7 @@ private:
         case EnvelopeStage::Off:
             return 0.0;
         default:
-            return std::pow(10.0, -e.attenuation / 20.0);
+            return factor.get(e.attenuation, [](double attenuation) { return std::pow(10.0, -attenuation / 20.0); });
         }
     }
 
@@ -1002,50 +1161,140 @@ private:
             return;
         }
         v.lfo_time += dt;
+        const double pitch_depth = art.lfo_pitch_cents + c.modwheel * art.modwheel_pitch_cents;
+        const double volume_depth = art.lfo_volume_db + c.modwheel * art.modwheel_volume_db;
         double lfo = 0.0;
         if (v.lfo_time >= art.lfo_delay) {
             v.lfo_phase += art.lfo_frequency * dt;
             v.lfo_phase -= std::floor(v.lfo_phase);
-            lfo = std::sin(TWO_PI * v.lfo_phase);
+            if (pitch_depth != 0.0 || volume_depth != 0.0) {
+                lfo = std::sin(TWO_PI * v.lfo_phase);
+            }
         }
-        const double cents = v.base_cents + c.bend * 100.0 + v.pitch.value * art.pitch_envelope_cents +
-                             lfo * (art.lfo_pitch_cents + c.modwheel * art.modwheel_pitch_cents);
-        v.step = static_cast<double>(v.wave->sample_rate) / OUTPUT_RATE * std::pow(2.0, cents / 1200.0);
-        const double tremolo_db = (lfo * 0.5 + 0.5) * (art.lfo_volume_db + c.modwheel * art.modwheel_volume_db);
+        const double cents = v.base_cents + c.bend * 100.0 + v.pitch.value * art.pitch_envelope_cents + lfo * pitch_depth;
+        v.step = static_cast<double>(v.wave->sample_rate) / OUTPUT_RATE *
+                 v.pitch_factor.get(cents, [](double x) { return std::pow(2.0, x / 1200.0); });
+        const double tremolo_db = (lfo * 0.5 + 0.5) * volume_depth;
         const double channel_gain = c.volume * c.volume * c.expression * c.expression;
-        v.control_gain = DRY_GAIN * v.gain * channel_gain * volume_gain(v.volume) * std::pow(10.0, -tremolo_db / 20.0);
+        v.control_gain = DRY_GAIN * v.gain * channel_gain * volume_gain(v.volume, v.volume_factor) *
+                         v.tremolo_factor.get(tremolo_db, [](double x) { return std::pow(10.0, -x / 20.0); });
     }
 
-    double fetch(SampleVoice &v) {
-        const midi::Region &r = *v.region;
-        const std::vector<float> &data = v.wave->samples;
-        const std::size_t size = data.size();
-        const double loop_end = static_cast<double>(r.loop_start) + static_cast<double>(r.loop_length);
-        const auto index = static_cast<std::size_t>(v.position);
-        if (index >= size) {
-            v.active = false;
-            return 0.0;
-        }
-        const double fraction = v.position - static_cast<double>(index);
-        std::size_t next = index + 1;
-        if (r.looped && static_cast<double>(next) >= loop_end) {
-            next = r.loop_start;
-        }
-        const double s0 = data[index];
-        const double s1 = next < size ? data[next] : 0.0;
-        v.position += v.step;
-        if (r.looped) {
-            while (v.position >= loop_end) {
-                v.position -= static_cast<double>(r.loop_length);
+    struct Sound {
+        std::array<double, SPAN> samples;
+        double left;
+        double right;
+        double reverb;
+        double chorus;
+    };
+
+    struct Sends {
+        double *left;
+        double *right;
+        double *reverb;
+        double *chorus;
+    };
+
+    template <int Count> static void mix(const Sound *sounds, const Sends &sends, int length) {
+        for (int n = 0; n < length; ++n) {
+            double left = sends.left[n];
+            double right = sends.right[n];
+            double reverb = sends.reverb[n];
+            double chorus = sends.chorus[n];
+            for (int j = 0; j < Count; ++j) {
+                const Sound &sound = sounds[j];
+                const double g = sound.samples[static_cast<std::size_t>(n)];
+                left += g * sound.left;
+                right += g * sound.right;
+                reverb += g * sound.reverb;
+                chorus += g * sound.chorus;
             }
-        } else if (v.position >= static_cast<double>(size)) {
-            v.active = false;
+            sends.left[n] = left;
+            sends.right[n] = right;
+            sends.reverb[n] = reverb;
+            sends.chorus[n] = chorus;
         }
-        return s0 + (s1 - s0) * fraction;
+    }
+
+    int play(SampleVoice &v, double *out, int length) {
+        const double dt = 1.0 / OUTPUT_RATE;
+        std::int64_t at = sample_;
+        int n = 0;
+        while (n < length) {
+            const auto phase = static_cast<int>(at % CONTROL_INTERVAL);
+            if (phase == 0) {
+                update_control(v, CONTROL_INTERVAL * dt);
+            }
+            const int part = std::min(length - n, CONTROL_INTERVAL - phase);
+            const int heard = fetch(v, out + n, part);
+            const double gain = v.control_gain;
+            for (int j = n; j < n + heard; ++j) {
+                out[j] = out[j] * gain;
+            }
+            n += heard;
+            at += heard;
+            if (heard < part) {
+                break;
+            }
+        }
+        std::fill(out + n, out + length, 0.0);
+        return n;
+    }
+
+    static int fetch(SampleVoice &v, double *out, int length) {
+        if (!v.active) {
+            return 0;
+        }
+        const midi::Region &r = *v.region;
+        const float *data = v.wave->samples.data();
+        const std::size_t size = v.wave->samples.size();
+        const double loop_end = static_cast<double>(r.loop_start) + static_cast<double>(r.loop_length);
+        const double loop_length = static_cast<double>(r.loop_length);
+        const std::size_t loop_start = r.loop_start;
+        const bool looped = r.looped;
+        const double step = v.step;
+        double position = v.position;
+        const double reach = std::min(looped ? loop_end : static_cast<double>(size), static_cast<double>(size)) - 1.0 - step;
+        int n = 0;
+        for (; n < length && position < reach; ++n) {
+            const auto index = static_cast<std::size_t>(position);
+            const double fraction = position - static_cast<double>(index);
+            const double s0 = data[index];
+            const double s1 = data[index + 1];
+            position += step;
+            out[n] = s0 + (s1 - s0) * fraction;
+        }
+        for (; n < length; ++n) {
+            const auto index = static_cast<std::size_t>(position);
+            if (index >= size) {
+                v.active = false;
+                break;
+            }
+            const double fraction = position - static_cast<double>(index);
+            std::size_t next = index + 1;
+            if (looped && static_cast<double>(next) >= loop_end) {
+                next = loop_start;
+            }
+            const double s0 = data[index];
+            const double s1 = next < size ? data[next] : 0.0;
+            position += step;
+            if (looped) {
+                while (position >= loop_end) {
+                    position -= loop_length;
+                }
+            } else if (position >= static_cast<double>(size)) {
+                v.active = false;
+                break;
+            }
+            out[n] = s0 + (s1 - s0) * fraction;
+        }
+        v.position = position;
+        return n;
     }
 
     std::shared_ptr<const midi::SoundBank> bank_;
     std::array<SampleVoice, MAX_SAMPLE_VOICES> sample_voices_{};
+    std::array<Sound, GROUP> sounds_{};
     Reverb reverb_;
     Chorus chorus_;
     bool parsed_ = false;

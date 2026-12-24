@@ -155,7 +155,7 @@ if(BUILD_TESTING)
     add_dependencies(nxmpeg_tests nxmpeg_plugins)
     add_test(NAME nxmpeg.core COMMAND nxmpeg_tests)
 
-    foreach(test IN ITEMS bink bink_files)
+    foreach(test IN ITEMS bink bink_files midi)
         add_executable(nxmpeg_${test}_tests src/tests/${test}_tests.cpp)
         target_link_libraries(nxmpeg_${test}_tests PRIVATE nxformat)
         target_compile_definitions(nxmpeg_${test}_tests PRIVATE NXMPEG_PLUGIN_DIR="${NXMPEG_PLUGIN_DIRECTORY}")
